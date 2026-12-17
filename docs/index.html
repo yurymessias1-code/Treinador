@@ -70,6 +70,7 @@ function bc(rows,goal,mx){const W=360,H=110,st=W/rows.length,bw=st*.66;let g='';
 const days=n=>Array.from({length:n},(_,i)=>iso(T-(n-1-i)*DAY));
 function vo2s(){return runs.filter(a=>a.vo2).sort((a,b)=>a.d<b.d?-1:1).map(a=>[ts(a.d),a.vo2])}
 const fm=(x,d=1)=>x.toFixed(d).replace('.',',');
+const zbar=a=>a.z&&a.z.some(x=>x)?`<div style="display:flex;height:4px;margin-top:6px;gap:1px">${a.z.map((s,i)=>`<div style="flex:${s||.001};background:var(--z${i+1})"></div>`).join('')}</div>`:'';
 const chip=(c,t)=>`<span style="color:${c};font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;white-space:nowrap">● ${t}</span>`;
 const gauge=v=>`<svg viewBox="0 0 350 180" style="width:100%;max-width:340px;margin:auto" role="img" aria-label="VO2max ${v?fm(v):'sem leitura'} de 60"><path d="M25 160 A150 150 0 0 1 325 160" fill="none" stroke="#17242F" stroke-width="14" pathLength="100" stroke-dasharray="0.7 1.3"/>${v?`<path d="M25 160 A150 150 0 0 1 325 160" fill="none" stroke="var(--ac)" stroke-width="14" pathLength="100" stroke-dasharray="${Math.min(100,v/60*100).toFixed(1)} 100"/>`:''}<text x="175" y="128" text-anchor="middle" font-size="52" font-weight="700" fill="var(--fg)">${v?fm(v):'–'}</text><text x="175" y="156" text-anchor="middle" font-size="12" fill="var(--mut)" letter-spacing="2">VO2MAX · META ${META.vo2}</text></svg>`;
 function calc(){
@@ -89,10 +90,15 @@ function calc(){
  const s3=ch?[rt>1.5?R:rt>1.3||rt<.6?Y:G,rt>1.5?'subiu rápido':rt>1.3?'atenção':rt<.6?'queda de carga':'ok','Carga: 7 dias contra a média de 28',`Últimos 7 dias: ${Math.round(ac)} pontos; média semanal dos últimos 28: ${Math.round(ch)} (razão ${rt.toFixed(2)}). Pontos são minutos multiplicados pela zona da FC média.`]:[N,'sem dados','Carga: 7 dias contra a média de 28','Sem treinos nos últimos 28 dias.'];
  const lv=runs.filter(a=>ts(a.d)>T-28*DAY&&a.fc&&/leve|regenerativ|base|long/i.test(a.nome||'')),hi=lv.filter(a=>a.fc>=Z[2]);
  const s4=lv.length?[hi.length/lv.length>=.5?R:hi.length?Y:G,hi.length/lv.length>=.5?'alerta':hi.length?'atenção':'ok','Treinos leves dentro da Z2',`${hi.length} de ${lv.length} treinos leves ou longões dos últimos 28 dias tiveram FC média acima da Z2 (a partir de ${Z[2]} bpm).`]:[N,'sem dados','Treinos leves dentro da Z2','Nenhum treino leve ou longão nos últimos 28 dias.'];
- return{dias,sinais:[s1,s2,s3,s4]};
+ const dr=a=>{let L=a.sp||[];if(L.length>=4)L=L.slice(1,-1);const D2=L.reduce((s,l)=>s+l[1],0);if(D2<1200)return null;let c=0;const q=[[0,0,0],[0,0,0]];L.forEach(l=>{const t=q[c<D2/2?0:1];t[0]+=l[0];t[1]+=l[1];t[2]+=(l[2]||0)*l[1];c+=l[1]});const e=t=>t[1]&&t[2]?t[0]/t[1]/(t[2]/t[1]):0,e1=e(q[0]),e2=e(q[1]);return e1&&e2?(e1/e2-1)*100:null};
+ const dv=lv.map(dr).filter(x=>x!==null),dmed=dv.length?dv.reduce((s,x)=>s+x,0)/dv.length:0;
+ const s5=dv.length?[dmed<=5?G:dmed<=8?Y:R,dmed<=5?'boa base':dmed<=8?'atenção':'alta','Deriva cardíaca nos leves',`${dv.length} leves ou longões com parciais, deriva média de ${dmed.toFixed(1)}%. É o quanto a FC sobe em relação ao ritmo da 1ª para a 2ª metade; abaixo de 5% indica boa base aeróbica.`]:[N,'sem dados','Deriva cardíaca nos leves','Precisa de leves ou longões de 20 min ou mais com parciais registrados (aparecem depois das próximas atualizações).'];
+ return{dias,sinais:[s1,s2,s3,s4,s5]};
 }
 function analise(){const{dias,sinais}=calc();
- return `<h2>Plano da semana</h2><div class="c">${dias.length?dias.map(d=>`<div class="row" style="grid-template-columns:44px 1fr auto"><b>${d.n}</b><div>${esc(d.p)}<br><span class="mut">${d.d}</span></div>${chip(d.c,d.l)}</div>`).join(''):'<p class="mut">Fora do período do plano.</p>'}</div><h2>Sinais de treino</h2>${sinais.map(s=>`<div class="c" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center"><b>${s[2]}</b>${chip(s[0],s[1])}</div><div class="mut" style="margin-top:8px">${s[3]}</div></div>`).join('')}<p class="mut">São leituras automáticas dos seus dados, não diagnóstico. Dor, tontura ou cansaço fora do normal pesam mais que qualquer indicador.</p>`;
+ const zs=[0,0,0,0,0];runs.filter(a=>a.z&&ts(a.d)>T-28*DAY).forEach(a=>a.z.forEach((s,i)=>zs[i]+=s||0));const zt=zs.reduce((a,b)=>a+b,0);
+ const zsec=zt?`<h2>Tempo em zonas, 28 dias (corrida)</h2><div class="c"><div style="display:flex;height:14px;gap:2px;margin-bottom:10px">${zs.map((s,i)=>`<div style="flex:${s||.001};background:var(--z${i+1})"></div>`).join('')}</div>${zs.map((s,i)=>`<div class="r" style="padding:6px 0"><span><i class="dot" style="background:var(--z${i+1})"></i>Z${i+1}</span><span>${hm(s)}; ${Math.round(s/zt*100)}%</span></div>`).join('')}<div class="mut" style="margin-top:6px">Z1 e Z2 somam ${Math.round((zs[0]+zs[1])/zt*100)}% do tempo. Uma referência comum é manter cerca de 80% do tempo nas zonas leves.</div></div>`:'';
+ return `<h2>Plano da semana</h2><div class="c">${dias.length?dias.map(d=>`<div class="row" style="grid-template-columns:44px 1fr auto"><b>${d.n}</b><div>${esc(d.p)}<br><span class="mut">${d.d}</span></div>${chip(d.c,d.l)}</div>`).join(''):'<p class="mut">Fora do período do plano.</p>'}</div><h2>Sinais de treino</h2>${sinais.map(s=>`<div class="c" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:center"><b>${s[2]}</b>${chip(s[0],s[1])}</div><div class="mut" style="margin-top:8px">${s[3]}</div></div>`).join('')}${zsec}<p class="mut">São leituras automáticas dos seus dados, não diagnóstico. Dor, tontura ou cansaço fora do normal pesam mais que qualquer indicador.</p>`;
 }
 function inicio(){
  const W=D.atividades.filter(a=>wkOf(a)===CW),pl=(D.plano.semanas[CW]||[])[3]||0,km=kmw(CW),{dias,sinais}=calc();
@@ -119,7 +125,7 @@ function treinos(){
  const l=[...D.atividades].filter(a=>F==='todos'||sp(a)===F).sort((a,b)=>a.d<b.d?1:-1).slice(0,50);
  return `<h2>Treinos</h2><div class="chips">${chips}</div>`+l.map(a=>{const k=sp(a),min=Math.round(a.s/60);
   const sub=k==='corrida'?pace(a.km,a.s)+'/km; '+min+' min':a.km?min+' min':min+' min';
-  return `<div class="row"><i class="dot" style="background:${LB[k][1]}"></i><div>${esc(a.nome)}<br><span class="mut">${dm(ts(a.d))}; ${sub}; ${a.fc||'–'} bpm</span></div><div style="text-align:right"><i class="dot" style="background:${zc(a.fc)}"></i>${a.km?a.km.toFixed(1)+' km':min+' min'}</div></div>`}).join('')||'<p class="mut">Nenhum treino.</p>';
+  return `<div class="row"><i class="dot" style="background:${LB[k][1]}"></i><div>${esc(a.nome)}<br><span class="mut">${dm(ts(a.d))}; ${sub}; ${a.fc||'–'} bpm</span>${zbar(a)}</div><div style="text-align:right"><i class="dot" style="background:${zc(a.fc)}"></i>${a.km?a.km.toFixed(1)+' km':min+' min'}</div></div>`}).join('')||'<p class="mut">Nenhum treino.</p>';
 }
 function bemestar(){
  const ds=days(14),sl=ds.map(d=>(B[d]||{}).sono),ag=ds.map(d=>(B[d]||{}).agua);
