@@ -1,0 +1,26 @@
+name: atualizar
+on:
+  schedule: [{cron: "7 */3 * * *"}]
+  workflow_dispatch:
+permissions: {contents: write, pages: write, id-token: write}
+concurrency: {group: atualizar, cancel-in-progress: false}
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    environment: {name: github-pages, url: "${{ steps.dep.outputs.page_url }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install garminconnect cryptography
+      - run: python scripts/sync.py update
+        env: {SYNC_PASSPHRASE: "${{ secrets.SYNC_PASSPHRASE }}", TOKENS_KEY: "${{ secrets.TOKENS_KEY }}"}
+      - run: |
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git add docs/data.enc.json data/tokens.enc.json
+          git diff --cached --quiet || { git commit -m "atualiza dados" && git push; }
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: docs}
+      - id: dep
+        uses: actions/deploy-pages@v4
