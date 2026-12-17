@@ -44,11 +44,31 @@ def conserta(x):
     if isinstance(x, dict): return {k: conserta(v) for k, v in x.items()}
     return x
 
+def detalhes(g, aid):
+    out = {}
+    try:
+        z = g.get_activity_hr_in_timezones(aid)
+        z = z if isinstance(z, list) else (z.get('hrTimeInZones') or [])
+        out['z'] = [round(x.get('secsInZone') or 0) for x in sorted(z, key=lambda x: x.get('zoneNumber', 0))][:5]
+    except Exception as e: print('zonas', aid, e)
+    try:
+        out['sp'] = [[round(l.get('distance') or 0), round(l.get('duration') or 0), l.get('averageHR')]
+                     for l in (g.get_activity_splits(aid).get('lapDTOs') or [])]
+    except Exception as e: print('parciais', aid, e)
+    return out
+
 def fetch(g, prev=None):
     acts = [{'id': a['activityId'], 'd': a['startTimeLocal'][:16], 'nome': a.get('activityName'),
              'tipo': (a.get('activityType') or {}).get('typeKey'), 'km': round((a.get('distance') or 0) / 1000, 2),
              's': round(a.get('duration') or 0), 'fc': a.get('averageHR'), 'fcmax': a.get('maxHR'), 'vo2': a.get('vO2MaxValue')}
             for a in g.get_activities_by_date(START, date.today().isoformat())]
+    antigo = {a['id']: a for a in (prev or {}).get('atividades', [])}
+    limite = (date.today() - timedelta(days=45)).isoformat(); n = 0
+    for a in acts:
+        for k in ('z', 'sp'):
+            if k in antigo.get(a['id'], {}): a[k] = antigo[a['id']][k]
+        if 'z' not in a and a['d'][:10] >= limite and n < 8:
+            n += 1; a.update(detalhes(g, a['id']))
     out = {'atualizado': datetime.now(timezone.utc).isoformat(), 'atividades': acts}
     try: out['previsoes'] = g.get_race_predictions()
     except Exception as e: print('sem previsões:', e)
