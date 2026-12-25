@@ -1,5 +1,5 @@
 """setup: login no Garmin (1x, no seu computador). update: usado pelo GitHub Actions."""
-import sys, os, json, base64, getpass, secrets
+import sys, os, re, math, json, base64, getpass, secrets
 from datetime import date, datetime, timedelta, timezone
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -44,17 +44,39 @@ def conserta(x):
     if isinstance(x, dict): return {k: conserta(v) for k, v in x.items()}
     return x
 
-def detalhes(g, aid):
+def rota_privada(pts, corte=200):
+    """Tira os primeiros e últimos 200 m e devolve metros relativos ao centro (sem coordenadas reais)."""
+    if len(pts) < 10: return []
+    def d(a, b):
+        p1, p2 = math.radians(a[0]), math.radians(b[0])
+        return 6371000 * math.hypot(math.radians(b[1] - a[1]) * math.cos((p1 + p2) / 2), p2 - p1)
+    acc = [0.0]
+    for i in range(1, len(pts)): acc.append(acc[-1] + d(pts[i - 1], pts[i]))
+    tot = acc[-1]
+    if tot < 4 * corte: return []
+    keep = [p for p, x in zip(pts, acc) if corte <= x <= tot - corte]
+    if len(keep) < 5: return []
+    la = sum(p[0] for p in keep) / len(keep); lo = sum(p[1] for p in keep) / len(keep); k = math.cos(math.radians(la))
+    return [[round((p[1] - lo) * 111320 * k), round((p[0] - la) * 111320)] for p in keep]
+
+def detalhes(g, aid, fora=False, tem_z=False):
     out = {}
-    try:
-        z = g.get_activity_hr_in_timezones(aid)
-        z = z if isinstance(z, list) else (z.get('hrTimeInZones') or [])
-        out['z'] = [round(x.get('secsInZone') or 0) for x in sorted(z, key=lambda x: x.get('zoneNumber', 0))][:5]
-    except Exception as e: print('zonas', aid, e)
-    try:
-        out['sp'] = [[round(l.get('distance') or 0), round(l.get('duration') or 0), l.get('averageHR')]
-                     for l in (g.get_activity_splits(aid).get('lapDTOs') or [])]
-    except Exception as e: print('parciais', aid, e)
+    if not tem_z:
+        try:
+            z = g.get_activity_hr_in_timezones(aid)
+            z = z if isinstance(z, list) else (z.get('hrTimeInZones') or [])
+            out['z'] = [round(x.get('secsInZone') or 0) for x in sorted(z, key=lambda x: x.get('zoneNumber', 0))][:5]
+        except Exception as e: print('zonas', aid, e)
+        try:
+            out['sp'] = [[round(l.get('distance') or 0), round(l.get('duration') or 0), l.get('averageHR')]
+                         for l in (g.get_activity_splits(aid).get('lapDTOs') or [])]
+        except Exception as e: print('parciais', aid, e)
+    if fora:
+        try:
+            dd = g.get_activity_details(aid, maxchart=1, maxpoly=150)
+            pts = [(q['lat'], q['lon']) for q in ((dd.get('geoPolylineDTO') or {}).get('polyline') or []) if q.get('lat') is not None and q.get('lon') is not None]
+            out['r'] = rota_privada(pts)
+        except Exception as e: print('rota', aid, e)
     return out
 
 def fetch(g, prev=None):
@@ -65,10 +87,12 @@ def fetch(g, prev=None):
     antigo = {a['id']: a for a in (prev or {}).get('atividades', [])}
     limite = (date.today() - timedelta(days=45)).isoformat(); n = 0
     for a in acts:
-        for k in ('z', 'sp'):
+        for k in ('z', 'sp', 'r'):
             if k in antigo.get(a['id'], {}): a[k] = antigo[a['id']][k]
-        if 'z' not in a and a['d'][:10] >= limite and n < 8:
-            n += 1; a.update(detalhes(g, a['id']))
+        t = a['tipo'] or ''
+        fora = bool(re.search(r'running|cycl|bik|ride|walk|hik', t)) and not re.search(r'treadmill|indoor|virtual', t)
+        if ('z' not in a or (fora and 'r' not in a)) and a['d'][:10] >= limite and n < 8:
+            n += 1; a.update(detalhes(g, a['id'], fora, 'z' in a))
     out = {'atualizado': datetime.now(timezone.utc).isoformat(), 'atividades': acts}
     try: out['previsoes'] = g.get_race_predictions()
     except Exception as e: print('sem previsões:', e)
